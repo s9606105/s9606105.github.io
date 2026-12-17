@@ -1,0 +1,53 @@
+name: CI
+
+# Runs on every push (any branch — day-to-day work happens on TingDev, not
+# just main) and on pull requests. No deploy step here: publishing is the
+# separate deploy-pages.yml, which only runs for pushes to main.
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # Retry flags: a flaky registry connection shouldn't be a random red CI run.
+      - run: npm ci --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=20000
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      # `next build` runs the TypeScript check as part of compiling, so this
+      # step also stands in for a typecheck pass — a broken build is the
+      # single most useful thing CI can catch before it reaches the server.
+      - name: Build
+        run: npm run build
+        env:
+          # Build-time only (baked into sitemap/robots/OG URLs); this job
+          # never deploys, so the real value doesn't matter here.
+          SITE_URL: http://localhost:3000
+
+      # Content placeholders (profile stats, an unwritten article, ...) are
+      # real and currently expected — see README "⚠️ 還沒填的地方". Failing
+      # the build on every push over known, accepted TODOs would just make
+      # CI permanently red and worth ignoring. Report them without failing;
+      # `npm run check:todos` remains the actual pre-launch gate.
+      - name: Check for placeholder content (informational)
+        run: npm run check:todos || true
+
+      # High/critical vulnerabilities are worth blocking on — this exact
+      # check caught a critical Next.js RCE advisory during development.
+      # Moderate-and-below stays informational so CI doesn't go red over
+      # something with no real exploitation path here.
+      - name: Security audit (fails on high/critical only)
+        run: npm audit --omit=dev --audit-level=high
